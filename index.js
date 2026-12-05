@@ -1485,11 +1485,18 @@ async function processTasksLocked(site, token) {
 
 // ---------- วงจรหลัก ----------
 let running = false;
+let _sitesCache = null, _sitesCacheAt = 0;
+const SITES_TTL = 30 * 1000;   // รายชื่อเว็บแทบไม่เปลี่ยน → cache 30 วิ ไม่ต้องโหลดใหม่ทุก 2 วิ
 async function loop() {
   if (running) return;
   running = true;
   try {
-    const sites = await sb('GET', 'bo_sites?enabled=eq.true&select=id,name,web_url,api_base,cred_cipher,cipher_fp,platform');
+    const _now = Date.now();
+    if (!_sitesCache || _now - _sitesCacheAt > SITES_TTL) {
+      _sitesCache = await sb('GET', 'bo_sites?enabled=eq.true&select=id,name,web_url,api_base,cred_cipher,cipher_fp,platform');
+      _sitesCacheAt = _now;
+    }
+    const sites = _sitesCache;
     const ids = new Set(sites.map(s => s.id));
     for (const id of sessions.keys()) if (!ids.has(id)) sessions.delete(id);
     for (const id of fastSiteCache.keys()) if (!ids.has(id)) fastSiteCache.delete(id);   // ล้างเว็บที่ปิด/ลบ ไม่ให้ค้าง
@@ -1529,12 +1536,15 @@ if (PROXY_URL) {
 }
 // ---------- วงจรเร็ว: เช็กคิวงานถี่ ๆ (ไม่ล็อกอินซ้ำ ใช้ token ที่ cache ไว้) ----------
 let fastRunning = false;
-const FAST_POLL_MS = 300;   // เช็กงานใหม่ทุก 0.3 วินาที
+// adaptive: ตอนเงียบ(ไม่มีงาน) ชะลอเช็กลง, พอมีงานเร่งกลับไวทันที — ลดโหลด API ตอน idle โดยไม่กระทบความไวตอนใช้งานจริง
+const FAST_MIN_MS = 300, FAST_MAX_MS = 1500;
+let fastDelay = FAST_MIN_MS;
 async function fastLoop() {
   if (fastRunning) return; // ไม่รอ loop หลักแล้ว — ใช้ล็อกต่อเว็บ (siteBusy) แทน
   fastRunning = true;
   try {
     const rows = await sb('GET', 'bo_tasks?status=eq.queued&select=site_id&limit=20');
+    fastDelay = (rows && rows.length) ? FAST_MIN_MS : Math.min(Math.round(fastDelay * 1.6), FAST_MAX_MS);  // มีงาน=เร่ง 0.3 วิ, เงียบ=ค่อยๆ ชะลอถึง 1.5 วิ
     if (rows && rows.length) {
       // เว็บที่ล็อกอินแล้วเท่านั้น (ที่ยังไม่ล็อกอินปล่อยให้ loop หลักจัดการ)
       const siteIds = [...new Set(rows.map(r => r.site_id))].filter(sid => {
@@ -1698,7 +1708,7 @@ async function scheduleLoop() {
 log('🤖 K36 บอทหลังบ้าน v1.0.3 เริ่มทำงาน (K36 + TCG · แก้ช่องทาง + snapshot + เปิด/ปิดธนาคารหลายเว็บ + ตั้งเวลา)');
 loop();
 setInterval(loop, LOOP_MS);
-setInterval(fastLoop, FAST_POLL_MS);
+(function scheduleFast() { fastLoop().catch(() => {}).finally(() => setTimeout(scheduleFast, fastDelay)); })();   // ตั้งเวลารอบถัดไปแบบ adaptive ตาม fastDelay
 setTimeout(syncLoop, 12 * 1000);   // ซิงค์ครั้งแรกหลังล็อกอินเสร็จ
 setInterval(syncLoop, SYNC_MS);
 setTimeout(scheduleLoop, 15 * 1000);   // รอให้ล็อกอินเสร็จก่อน
