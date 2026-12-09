@@ -127,9 +127,18 @@ function boHeaders(site, token) {
   const h = {
     'Content-Type': 'application/json',
     Accept: 'application/json, text/plain, */*',
+    'Accept-Language': 'th-TH,th;q=0.9,en-US;q=0.8,en;q=0.7',
     Origin: origin,
     Referer: origin + '/',
-    'User-Agent': UA
+    'User-Agent': UA,
+    // เลียนแบบ header ที่ Chrome จริงส่ง เพื่อผ่านด่านกันบอทของ Cloudflare (เครือ jomatem)
+    'sec-ch-ua': '"Chromium";v="130", "Google Chrome";v="130", "Not?A_Brand";v="99"',
+    'sec-ch-ua-mobile': '?0',
+    'sec-ch-ua-platform': '"Windows"',
+    'sec-fetch-dest': 'empty',
+    'sec-fetch-mode': 'cors',
+    'sec-fetch-site': 'same-origin',
+    'Priority': 'u=1, i'
   };
   if (token) h.Authorization = token; // หลังบ้านนี้ส่ง token ตรง ๆ ไม่มีคำว่า Bearer
   h['x-currency'] = 'THB';   // บางปลายทาง (เช่น widdepinfo ของหน้าปรับยอด) ต้องมี header นี้
