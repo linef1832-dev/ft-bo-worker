@@ -31,7 +31,8 @@ const UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML,
 const proxyAgent = PROXY_URL ? new ProxyAgent(PROXY_URL) : undefined;
 const boFetchOpts = () => proxyAgent ? { dispatcher: proxyAgent } : {};
 
-const sessions = new Map(); // siteId -> { token, exp, cipher, failedAt, failedCipher }
+const sessions = new Map(); // siteId -> { token, exp, cipher, failedAt, failedCipher, reloggedAt }
+let reloginReq = {};        // { siteId: isoStamp } — คำขอ "รีเฟรชบอท" จากหน้า FT (settings.ft_bot_relogin)
 const fastSiteCache = new Map(); // siteId -> site object (ให้วงจรเร็วใช้)
 
 const log = (...a) => console.log(new Date().toISOString(), ...a);
@@ -187,24 +188,27 @@ async function handleSite(site) {
   }
 
   const credChanged = s.cipher !== site.cred_cipher;
-  const needLogin = credChanged || !s.token || s.exp - now < RELOGIN_BEFORE_MS;
+  const forceTs = reloginReq[site.id] || null;             // FT กดปุ่ม "รีเฟรชบอท"
+  const forced = !!forceTs && forceTs !== s.reloggedAt;    // คำขอใหม่ที่ยังไม่ได้ทำ
+  const needLogin = forced || credChanged || !s.token || s.exp - now < RELOGIN_BEFORE_MS;
 
   if (needLogin) {
-    // ล็อกอินพลาดด้วยรหัสเดิม → รอก่อน ไม่ลองรัว ๆ
-    if (!credChanged && s.failedCipher === site.cred_cipher && now - s.failedAt < FAIL_COOLDOWN_MS) return;
+    // ล็อกอินพลาดด้วยรหัสเดิม → รอก่อน ไม่ลองรัว ๆ (ยกเว้นกดปุ่มรีเฟรชเอง = ข้าม cooldown)
+    if (!forced && !credChanged && s.failedCipher === site.cred_cipher && now - s.failedAt < FAIL_COOLDOWN_MS) return;
+    if (forced) log('🔄', site.id, 'รีเฟรชบอทจากหน้า FT → ล็อกอินใหม่ทันที');
 
     let cred;
     try {
       cred = decryptCred(site);
     } catch (e) {
-      sessions.set(site.id, { cipher: site.cred_cipher, failedAt: now, failedCipher: site.cred_cipher });
+      sessions.set(site.id, { cipher: site.cred_cipher, failedAt: now, failedCipher: site.cred_cipher, reloggedAt: forceTs || s.reloggedAt || null });
       log('🔒', site.id, e.message);
       return patchSite(site.id, { status: 'error', last_error: e.message, last_seen: new Date().toISOString() });
     }
 
     try {
       const r = await login(site, cred);
-      s = { token: r.token, exp: r.exp, cipher: site.cred_cipher, extra: r.extra };
+      s = { token: r.token, exp: r.exp, cipher: site.cred_cipher, extra: r.extra, reloggedAt: forceTs || s.reloggedAt || null };
       sessions.set(site.id, s);
       log('✅', site.id, 'ล็อกอินสำเร็จ token หมดอายุ', new Date(r.exp).toISOString());
       await patchSite(site.id, {
@@ -215,7 +219,7 @@ async function handleSite(site) {
       return;
     } catch (e) {
       const msg = e.name === 'TimeoutError' ? 'ติดต่อหลังบ้านไม่ได้ (หมดเวลา)' : e.message;
-      sessions.set(site.id, { cipher: site.cred_cipher, failedAt: now, failedCipher: site.cred_cipher });
+      sessions.set(site.id, { cipher: site.cred_cipher, failedAt: now, failedCipher: site.cred_cipher, reloggedAt: forceTs || s.reloggedAt || null });
       log('❌', site.id, msg);
       return patchSite(site.id, { status: 'login_failed', last_error: msg, last_seen: new Date().toISOString() });
     }
@@ -1505,6 +1509,10 @@ async function loop() {
       _sitesCache = await sb('GET', 'bo_sites?enabled=eq.true&select=id,name,web_url,api_base,cred_cipher,cipher_fp,platform');
       _sitesCacheAt = _now;
     }
+    try {   // อ่านคำขอ "รีเฟรชบอท" จากหน้า FT (1 แถวเล็ก ๆ)
+      const rr = await sb('GET', 'settings?key=eq.ft_bot_relogin&select=value');
+      reloginReq = (rr && rr[0] && rr[0].value) ? JSON.parse(rr[0].value) : {};
+    } catch (e) { /* อ่านไม่ได้ก็ใช้ค่าเดิม */ }
     const sites = _sitesCache;
     const ids = new Set(sites.map(s => s.id));
     for (const id of sessions.keys()) if (!ids.has(id)) sessions.delete(id);
