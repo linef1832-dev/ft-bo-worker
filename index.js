@@ -1523,17 +1523,23 @@ if (PORT) {
   }).listen(PORT, () => log('🌐 health check พอร์ต', PORT));
 }
 
-// เช็ก IP ขาออกของ Railway (ใช้แจ้งทีมหลังบ้านถ้าต้องเพิ่ม IP)
-fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) })
-  .then(r => r.json()).then(d => log('🌍 IP ขาออกของบอท:', d.ip)).catch(() => {});
-
-if (PROXY_URL) {
-  log('🔌 ใช้ proxy สำหรับหลังบ้าน:', PROXY_URL.replace(/\/\/[^@]*@/, '//***@'));
-  fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(12000), ...boFetchOpts() })
-    .then(r => r.json()).then(d => log('🌍 IP ที่หลังบ้านจะเห็น (ผ่าน proxy):', d.ip)).catch(e => log('⚠️ เช็ก IP ผ่าน proxy ไม่ได้:', e.message));
-} else {
-  log('⚠️ ยังไม่ได้ตั้ง PROXY_URL — บอทจะต่อหลังบ้านตรง ๆ (อาจโดนบล็อก IP)');
+// เช็ก IP ขาออก แล้วเก็บลง Supabase (settings.ft_bot_ip) ให้หน้า FT โชว์ได้ → เอาไป whitelist ที่หลังบ้าน
+if (PROXY_URL) log('🔌 ใช้ proxy สำหรับหลังบ้าน:', PROXY_URL.replace(/\/\/[^@]*@/, '//***@'));
+else log('⚠️ ยังไม่ได้ตั้ง PROXY_URL — บอทจะต่อหลังบ้านตรง ๆ (อาจโดนบล็อก IP)');
+async function reportBotIp() {
+  const out = { at: new Date().toISOString(), hasProxy: !!PROXY_URL };
+  try { const d = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(8000) }).then(r => r.json()); out.direct = d.ip; } catch (e) {}
+  if (PROXY_URL) { try { const d = await fetch('https://api.ipify.org?format=json', { signal: AbortSignal.timeout(12000), ...boFetchOpts() }).then(r => r.json()); out.viaProxy = d.ip; } catch (e) {} }
+  out.whitelist = out.viaProxy || out.direct || null;   // IP ที่หลังบ้านเห็นจริง (ผ่าน proxy ถ้ามี ไม่งั้น = ตรง)
+  log('🌍 IP บอท — ตรง:', out.direct || '-', '· ผ่าน proxy:', out.viaProxy || '-', '· ให้ whitelist:', out.whitelist || '-');
+  try {
+    const value = JSON.stringify(out);
+    const upd = await sb('PATCH', 'settings?key=eq.ft_bot_ip', { value }, 'return=representation');
+    if (!upd || !upd.length) await sb('POST', 'settings', [{ key: 'ft_bot_ip', value }]);
+  } catch (e) { log('⚠️ เก็บ IP ลง settings ไม่ได้:', e.message); }
 }
+reportBotIp();
+setInterval(reportBotIp, 10 * 60 * 1000);   // อัปเดตทุก 10 นาที เผื่อ Railway เปลี่ยน IP
 // ---------- วงจรเร็ว: เช็กคิวงานถี่ ๆ (ไม่ล็อกอินซ้ำ ใช้ token ที่ cache ไว้) ----------
 let fastRunning = false;
 // adaptive: ตอนเงียบ(ไม่มีงาน) ชะลอเช็กลง, พอมีงานเร่งกลับไวทันที — ลดโหลด API ตอน idle โดยไม่กระทบความไวตอนใช้งานจริง
