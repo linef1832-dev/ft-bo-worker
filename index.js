@@ -311,6 +311,19 @@ async function boApiForm(site, token, path, fields, _retried) {
 
 function _dstr(ms) { const d = new Date(ms), p = n => String(n).padStart(2, '0'); return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()); }
 
+// แปลข้อความ error จากหลังบ้าน (อังกฤษ) → ไทยที่พนักงานอ่านรู้เรื่อง
+function boErrTh(msg) {
+  const s = String(msg || '');
+  let m;
+  if ((m = s.match(/paymentOrderAmount should not be smaller than\s*([\d.]+)/i))) return `ยอดฝากต้องไม่ต่ำกว่า ${m[1]} บาท`;
+  if ((m = s.match(/paymentOrderAmount should not be (?:greater|larger|bigger) than\s*([\d.]+)/i))) return `ยอดฝากต้องไม่เกิน ${m[1]} บาท`;
+  if (/not a valid token/i.test(s)) return 'เซสชันหมดอายุ บอทล็อกอินใหม่แล้ว — กดฝากอีกครั้ง';
+  if (/player\s*not\s*found|user\s*not\s*found/i.test(s)) return 'ไม่พบรหัสยูสนี้ในระบบ (เช็กตัวสะกดอีกครั้ง)';
+  if (/duplicate request/i.test(s)) return 'รายการซ้ำ — เพิ่งฝากยูสนี้ด้วยออร์เดอร์เดิมไปแล้ว';
+  if (/insufficient/i.test(s)) return 'ยอดในบัญชีต้นทางไม่พอ';
+  return s;   // อื่น ๆ คงข้อความเดิมไว้
+}
+
 // หาเลขออร์เดอร์หลังบ้าน (เช่น TF6N883OK28166...) — เอาเฉพาะ "โทเคน" ที่มีรหัสช่อง+ตัวเลข ตัดส่วนอื่น (เช่น " / BT678") ทิ้ง
 function findOrderNo(obj, code) {
   let found = null;
@@ -1487,7 +1500,7 @@ async function processTasksLocked(site, token) {
         { status: 'done', finished_at: new Date().toISOString(), result, error: null });
       log('✔️', site.id, task.action, Array.isArray(result.changed) ? ('(' + result.changed.join(', ') + ')') : '');
     } catch (e) {
-      const msg = e.name === 'TimeoutError' ? 'ติดต่อหลังบ้านไม่ได้ (หมดเวลา)' : (e.message || String(e));
+      const msg = e.name === 'TimeoutError' ? 'ติดต่อหลังบ้านไม่ได้ (หมดเวลา)' : boErrTh(e.message || String(e));
       await sb('PATCH', `bo_tasks?id=eq.${task.id}`,
         { status: 'failed', finished_at: new Date().toISOString(), error: msg });
       log('✖️', site.id, task.action, msg);
