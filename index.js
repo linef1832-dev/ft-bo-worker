@@ -271,10 +271,9 @@ async function boApi(site, token, method, path, body, _retried) {
         'body=' + (text || '').slice(0, 220).replace(/\s+/g, ' '));
     // ล็อกอินใหม่แล้วลองซ้ำครั้งเดียว (กัน token หมดอายุ/การเชื่อมต่อถูกตัดชั่วคราว)
     if (authFail && !_retried) {
-      try {
-        const fresh = await ensureToken(site);
-        return await boApi(site, fresh, method, path, body, true);
-      } catch (e2) { /* ล็อกอินใหม่ไม่ผ่าน → ตกไปโยน error ด้านล่าง */ }
+      let fresh = null;
+      try { fresh = await ensureToken(site); } catch (_) { fresh = null; }   // ล็อกอินใหม่ไม่ผ่าน → ตกไปโยน error เดิม
+      if (fresh) return await boApi(site, fresh, method, path, body, true);   // รอบซ้ำ: ถ้าเจอ error อื่นให้โยนออกไปเลย ไม่กลืนทิ้ง
     }
     let why = (data && (data.message || data.error || data.msg)) || ('HTTP ' + res.status);
     if (res.status === 499 || /UNHANDLED_EXCEPTION/i.test(text || '')) {
@@ -301,7 +300,9 @@ async function boApiForm(site, token, path, fields, _retried) {
   if (!res.ok) {
     log('🔻 boApiForm', site.id, 'POST', path, '→', res.status, 'body=' + (text || '').slice(0, 220).replace(/\s+/g, ' '));
     if (authFail && !_retried) {
-      try { const fresh = await ensureToken(site); return await boApiForm(site, fresh, path, fields, true); } catch (e2) {}
+      let fresh = null;
+      try { fresh = await ensureToken(site); } catch (_) { fresh = null; }   // ล็อกอินใหม่ไม่ผ่าน → ตกไปโยน error เดิม
+      if (fresh) return await boApiForm(site, fresh, path, fields, true);     // รอบซ้ำ: ถ้าเจอ error อื่น (เช่น ยอดต่ำกว่าขั้นต่ำ) ให้โยนออกไปเลย ไม่กลืนทิ้ง
     }
     const why = (data && (data.message || data.error || data.msg)) || ('HTTP ' + res.status);
     const e = new Error(why); e.httpStatus = res.status; throw e;
